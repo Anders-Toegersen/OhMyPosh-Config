@@ -24,9 +24,11 @@ Import-Module CompletionPredictor
 Set-PSReadLineOption -PredictionViewStyle ListView -PredictionSource Plugin
 
 # Aliases
-function global:Start-CosmosDbEmulator { Start-Process -FilePath "$env:ProgramFiles\Azure Cosmos DB Emulator\Microsoft.Azure.Cosmos.Emulator.exe" }
-function global:Start-StorageExplorer { Start-Process -FilePath "$env:ProgramFiles\Microsoft Azure Storage Explorer\StorageExplorer.exe" }
-function global:Start-DockerDesktop { Start-Process -FilePath "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe" }
+function global:Start-Hidden { Start-Process @args -WindowStyle Hidden }; Set-Alias -Name sh -Value Start-Hidden -Scope Global
+function global:Start-Normal { Start-Process @args }; Set-Alias -Name sn -Value Start-Normal -Scope Global
+function global:Start-CosmosDbEmulator { Start-Hidden -FilePath "$env:ProgramFiles\Azure Cosmos DB Emulator\Microsoft.Azure.Cosmos.Emulator.exe" }
+function global:Start-StorageExplorer { Start-Hidden -FilePath "$env:ProgramFiles\Microsoft Azure Storage Explorer\StorageExplorer.exe" }
+function global:Start-DockerDesktop { Start-Hidden -FilePath "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe" }
 function global:Edit-Notepad { notepad++ -multiInst -notabbar -nosession -noPlugin @Args }; Set-Alias -Name edit -Value Edit-Notepad -Scope Global
 function global:Goto-DevFolder { Set-Location -Path C:\Dev }; Set-Alias -Name cdd -Value Goto-DevFolder -Scope Global
 function global:List-Dir { Get-ChildItem | Format-Wide -Column 4 }; Set-Alias -Name lss -Value List-Dir -Scope Global
