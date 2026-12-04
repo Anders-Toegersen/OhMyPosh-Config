@@ -24,9 +24,11 @@ Import-Module CompletionPredictor
 Set-PSReadLineOption -PredictionViewStyle ListView -PredictionSource Plugin
 
 # Aliases
-function global:Start-CosmosDbEmulator { Start-Process -FilePath "$env:ProgramFiles\Azure Cosmos DB Emulator\Microsoft.Azure.Cosmos.Emulator.exe" }
-function global:Start-StorageExplorer { Start-Process -FilePath "$env:ProgramFiles\Microsoft Azure Storage Explorer\StorageExplorer.exe" }
-function global:Start-DockerDesktop { Start-Process -FilePath "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe" }
+function global:Start-Hidden { Start-Process @args -WindowStyle Hidden }; Set-Alias -Name sh -Value Start-Hidden -Scope Global
+function global:Start-Normal { Start-Process @args }; Set-Alias -Name sn -Value Start-Normal -Scope Global
+function global:Start-CosmosDbEmulator { Start-Hidden -FilePath "$env:ProgramFiles\Azure Cosmos DB Emulator\Microsoft.Azure.Cosmos.Emulator.exe" }
+function global:Start-StorageExplorer { Start-Hidden -FilePath "$env:ProgramFiles\Microsoft Azure Storage Explorer\StorageExplorer.exe" }
+function global:Start-DockerDesktop { Start-Hidden -FilePath "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe" }
 function global:Edit-Notepad { notepad++ -multiInst -notabbar -nosession -noPlugin @Args }; Set-Alias -Name edit -Value Edit-Notepad -Scope Global
 function global:Goto-DevFolder { Set-Location -Path C:\Dev }; Set-Alias -Name cdd -Value Goto-DevFolder -Scope Global
 function global:List-Dir { Get-ChildItem | Format-Wide -Column 4 }; Set-Alias -Name lss -Value List-Dir -Scope Global
@@ -39,6 +41,46 @@ function global:GoUp3 { Set-Location ..\..\.. }; Set-Alias -Name "...." -Value G
 function global:GoUp4 { Set-Location ..\..\..\.. }; Set-Alias -Name "....." -Value GoUp4 -Scope Global
 function global:GoUp5 { Set-Location ..\..\..\..\.. }; Set-Alias -Name "......" -Value GoUp5 -Scope Global
 function global:Dublicate-Terminal { wt -w 0 nt -d . }; Set-Alias -Name dt -Value Dublicate-Terminal -Scope Global
+
+# Claude accounts: one login per profile in ~\.claude-profiles\<name>, 'default' is plain ~\.claude
+# Profiles share skills, plugins, projects, memory and history with ~\.claude. Only login and .claude.json differ
+# Usage: claude-as <word> [claude args]   word matches profile name or org name. Unknown name offers to create it. No args lists profiles
+function global:New-ClaudeProfile([Parameter(Mandatory)][ValidatePattern('^[\w-]+$')][string]$Name) {
+    $shared = "$env:UserProfile\.claude"
+    $dir = "$env:UserProfile\.claude-profiles\$Name"
+    if (Test-Path $dir) { Write-Error "Claude profile '$Name' already exists: $dir"; return }
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    foreach ($d in 'file-history', 'paste-cache', 'plans', 'plugins', 'projects', 'session-env', 'shell-snapshots', 'skills', 'tasks', 'themes') {
+        New-Item -ItemType Directory -Path "$shared\$d" -Force | Out-Null
+        New-Item -ItemType Junction -Path "$dir\$d" -Target "$shared\$d" | Out-Null
+    }
+    if (Test-Path "$shared\history.jsonl") { New-Item -ItemType HardLink -Path "$dir\history.jsonl" -Target "$shared\history.jsonl" | Out-Null }
+    foreach ($f in 'settings.json', 'settings.local.json', 'keybindings.json') { if (Test-Path "$shared\$f") { Copy-Item "$shared\$f" $dir } }
+    Set-Content "$dir\CLAUDE.md" '@~/.claude/CLAUDE.md'
+    $dir
+}
+function global:Start-ClaudeAs {
+    $org = { param($json) if (Test-Path $json) { (Get-Content $json -Raw | ConvertFrom-Json).oauthAccount.organizationName } }
+    $profiles = @([pscustomobject]@{ Name = 'default'; Org = & $org "$env:UserProfile\.claude.json"; ConfigDir = $null }) + @(
+        Get-ChildItem "$env:UserProfile\.claude-profiles" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            [pscustomobject]@{ Name = $_.Name; Org = & $org "$($_.FullName)\.claude.json"; ConfigDir = $_.FullName }
+        })
+    if ($args.Count -eq 0) { return $profiles }
+    $word = $args[0]
+    $match = @($profiles | Where-Object { $_.Name -eq $word -or $_.Org -match "\b$([regex]::Escape($word))" })
+    if ($match.Count -gt 1) { Write-Error "Found $($match.Count) Claude profiles matching '$word'. Run claude-as to list them."; return }
+    if ($match.Count -eq 0) {
+        if ((Read-Host "No Claude profile matching '$word'. Create one and log in? [y/N]") -ne 'y') { return }
+        $dir = New-ClaudeProfile $word
+        if (!$dir) { return }
+        $match = @([pscustomobject]@{ ConfigDir = $dir })
+    }
+    $rest = @($args | Select-Object -Skip 1)
+    $prev = $env:CLAUDE_CONFIG_DIR
+    $env:CLAUDE_CONFIG_DIR = $match[0].ConfigDir
+    try { claude @rest } finally { $env:CLAUDE_CONFIG_DIR = $prev }
+}
+Set-Alias -Name claude-as -Value Start-ClaudeAs -Scope Global
 
 # Completers
 Register-ArgumentCompleter -Native -CommandName git -ScriptBlock {
