@@ -42,6 +42,23 @@ function global:GoUp4 { Set-Location ..\..\..\.. }; Set-Alias -Name "....." -Val
 function global:GoUp5 { Set-Location ..\..\..\..\.. }; Set-Alias -Name "......" -Value GoUp5 -Scope Global
 function global:Dublicate-Terminal { wt -w 0 nt -d . }; Set-Alias -Name dt -Value Dublicate-Terminal -Scope Global
 
+# Claude accounts: run claude as one of Orca's Claude profiles, picked by a word in the account's org name
+# Usage: claude-as <word> [claude args]   (no args lists profiles)
+function global:Start-ClaudeAs {
+    $profiles = Get-ChildItem "$env:APPDATA\orca\claude-profiles\*\home\.claude.json" -ErrorAction SilentlyContinue | ForEach-Object {
+        [pscustomobject]@{ Org = (Get-Content $_ -Raw | ConvertFrom-Json).oauthAccount.organizationName; ConfigDir = $_.DirectoryName }
+    }
+    if ($args.Count -eq 0) { return $profiles }
+    $word = $args[0]
+    $match = @($profiles | Where-Object { $_.Org -match "\b$([regex]::Escape($word))" })
+    if ($match.Count -ne 1) { Write-Error "Expected 1 Orca Claude profile matching '$word', found $($match.Count). Run claude-as to list them."; return }
+    $rest = @($args | Select-Object -Skip 1)
+    $prev = $env:CLAUDE_CONFIG_DIR
+    $env:CLAUDE_CONFIG_DIR = $match[0].ConfigDir
+    try { claude @rest } finally { $env:CLAUDE_CONFIG_DIR = $prev }
+}
+Set-Alias -Name claude-as -Value Start-ClaudeAs -Scope Global
+
 # Completers
 Register-ArgumentCompleter -Native -CommandName git -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
