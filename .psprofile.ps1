@@ -42,16 +42,39 @@ function global:GoUp4 { Set-Location ..\..\..\.. }; Set-Alias -Name "....." -Val
 function global:GoUp5 { Set-Location ..\..\..\..\.. }; Set-Alias -Name "......" -Value GoUp5 -Scope Global
 function global:Dublicate-Terminal { wt -w 0 nt -d . }; Set-Alias -Name dt -Value Dublicate-Terminal -Scope Global
 
-# Claude accounts: run claude as one of Orca's Claude profiles, picked by a word in the account's org name
-# Usage: claude-as <word> [claude args]   (no args lists profiles)
-function global:Start-ClaudeAs {
-    $profiles = Get-ChildItem "$env:APPDATA\orca\claude-profiles\*\home\.claude.json" -ErrorAction SilentlyContinue | ForEach-Object {
-        [pscustomobject]@{ Org = (Get-Content $_ -Raw | ConvertFrom-Json).oauthAccount.organizationName; ConfigDir = $_.DirectoryName }
+# Claude accounts: one login per profile in ~\.claude-profiles\<name>, 'default' is plain ~\.claude
+# Profiles share skills, plugins, projects, memory and history with ~\.claude. Only login and .claude.json differ
+# Usage: claude-as <word> [claude args]   word matches profile name or org name. Unknown name offers to create it. No args lists profiles
+function global:New-ClaudeProfile([Parameter(Mandatory)][ValidatePattern('^[\w-]+$')][string]$Name) {
+    $shared = "$env:UserProfile\.claude"
+    $dir = "$env:UserProfile\.claude-profiles\$Name"
+    if (Test-Path $dir) { Write-Error "Claude profile '$Name' already exists: $dir"; return }
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    foreach ($d in 'file-history', 'paste-cache', 'plans', 'plugins', 'projects', 'session-env', 'shell-snapshots', 'skills', 'tasks', 'themes') {
+        New-Item -ItemType Directory -Path "$shared\$d" -Force | Out-Null
+        New-Item -ItemType Junction -Path "$dir\$d" -Target "$shared\$d" | Out-Null
     }
+    if (Test-Path "$shared\history.jsonl") { New-Item -ItemType HardLink -Path "$dir\history.jsonl" -Target "$shared\history.jsonl" | Out-Null }
+    foreach ($f in 'settings.json', 'settings.local.json', 'keybindings.json') { if (Test-Path "$shared\$f") { Copy-Item "$shared\$f" $dir } }
+    Set-Content "$dir\CLAUDE.md" '@~/.claude/CLAUDE.md'
+    $dir
+}
+function global:Start-ClaudeAs {
+    $org = { param($json) if (Test-Path $json) { (Get-Content $json -Raw | ConvertFrom-Json).oauthAccount.organizationName } }
+    $profiles = @([pscustomobject]@{ Name = 'default'; Org = & $org "$env:UserProfile\.claude.json"; ConfigDir = $null }) + @(
+        Get-ChildItem "$env:UserProfile\.claude-profiles" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            [pscustomobject]@{ Name = $_.Name; Org = & $org "$($_.FullName)\.claude.json"; ConfigDir = $_.FullName }
+        })
     if ($args.Count -eq 0) { return $profiles }
     $word = $args[0]
-    $match = @($profiles | Where-Object { $_.Org -match "\b$([regex]::Escape($word))" })
-    if ($match.Count -ne 1) { Write-Error "Expected 1 Orca Claude profile matching '$word', found $($match.Count). Run claude-as to list them."; return }
+    $match = @($profiles | Where-Object { $_.Name -eq $word -or $_.Org -match "\b$([regex]::Escape($word))" })
+    if ($match.Count -gt 1) { Write-Error "Found $($match.Count) Claude profiles matching '$word'. Run claude-as to list them."; return }
+    if ($match.Count -eq 0) {
+        if ((Read-Host "No Claude profile matching '$word'. Create one and log in? [y/N]") -ne 'y') { return }
+        $dir = New-ClaudeProfile $word
+        if (!$dir) { return }
+        $match = @([pscustomobject]@{ ConfigDir = $dir })
+    }
     $rest = @($args | Select-Object -Skip 1)
     $prev = $env:CLAUDE_CONFIG_DIR
     $env:CLAUDE_CONFIG_DIR = $match[0].ConfigDir
